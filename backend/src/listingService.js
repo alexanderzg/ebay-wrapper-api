@@ -12,28 +12,40 @@ import {
   buildListingItem
 } from './listingBuilder.js';
 
-const LISTING_FILE = new URL('../test-listing.json', import.meta.url);
-const DEFAULTS_FILE = new URL('../listing-defaults.json', import.meta.url);
+const DEFAULT_LISTING_FILE = new URL(
+  '../test-listing.json',
+  import.meta.url
+);
+
+const DEFAULTS_FILE = new URL(
+  '../listing-defaults.json',
+  import.meta.url
+);
 
 async function loadJson(file) {
   const contents = await readFile(file, 'utf8');
   return JSON.parse(contents);
 }
 
-async function prepareListing({ forPublish = false } = {}) {
-  const listing = await loadJson(LISTING_FILE);
+async function prepareListing(
+  listingFile = DEFAULT_LISTING_FILE,
+  { forPublish = false } = {}
+) {
+  const listing = await loadJson(listingFile);
 
   // Validate before sending anything to eBay.
   validateListing(listing, { forPublish });
 
-  // Read reusable settings locally instead of calling GetItem.
+  // Reuse your existing seller settings.
   const defaults = await loadJson(DEFAULTS_FILE);
 
   return buildListingItem(listing, defaults);
 }
 
-export async function previewListing() {
-  const item = await prepareListing();
+export async function previewListing(
+  listingFile = DEFAULT_LISTING_FILE
+) {
+  const item = await prepareListing(listingFile);
 
   const verification = await verifyFixedPriceItem(item);
 
@@ -43,7 +55,10 @@ export async function previewListing() {
   };
 }
 
-export async function publishListing(confirmation) {
+export async function publishListing(
+  confirmation,
+  listingFile = DEFAULT_LISTING_FILE
+) {
   if (confirmation !== config.listing.publishConfirmation) {
     const error = new Error(
       `Confirmation required: ${config.listing.publishConfirmation}`
@@ -53,15 +68,20 @@ export async function publishListing(confirmation) {
     throw error;
   }
 
-  const item = await prepareListing({ forPublish: true });
+  const item = await prepareListing(listingFile, {
+    forPublish: true
+  });
 
-  // Verify before creating a live listing.
+  // Verify before publishing.
   const verification = await verifyFixedPriceItem(item);
 
+  // Create the live eBay listing.
   const result = await addFixedPriceItem(item);
 
   if (!result.ItemID) {
-    throw new Error('eBay did not return an item ID after publishing.');
+    throw new Error(
+      'eBay did not return an item ID after publishing.'
+    );
   }
 
   return {

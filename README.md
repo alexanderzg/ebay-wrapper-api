@@ -1,22 +1,31 @@
-# eBay two-variation proof of concept
+# eBay Sticker Manager — integrated development baseline
 
-Node 20+. Production eBay account. **No live listing is published without an explicit confirmation request.**
+Preserves the user's original eBay Trading API client, listing builder, data and scripts under `backend/`, and adds a MongoDB-backed REST API, private S3 intermediary and React UI.
 
-## Setup
-1. `npm install`; copy `.env.example` to `.env` and fill Client ID, Secret, exact RuName.
-2. Configure the OAuth redirect in the eBay developer portal to point to `/callback` on an HTTPS-accessible server. eBay redirect URLs use a registered RuName; plain localhost HTTP may not be accepted. If you already have a refresh token with the necessary scopes, skip OAuth authorization and set it in `.env`.
-3. `npm start`, open `/auth/start`, authorize, save the refresh token printed to the server console into `.env`, and restart.
-4. Retrieve your existing payment, return, fulfillment policy IDs and inventory location key (the `/api/check` route lists fulfillment policies and locations; use eBay Account API for the other two policy types). Fill `.env`. A location must already exist and be enabled.
-5. `GET /api/category` to inspect whether category 261328 enables `Number` for variations. This call requires the taxonomy scope; if denied, add `https://api.ebay.com/oauth/api_scope` to OAuth scopes and reauthorize.
-6. Provide two variation images with acceptable HTTPS URLs in `listing.json`. The `coverImageUrl` is reserved for a later cover-photo experiment and is not currently sent to eBay: with `aspectsImageVariesBy`, eBay can reject a group whose image count exceeds its variation aspect values. Local image upload is deliberately not included in this minimal POC.
-7. Adjust category, condition and descriptions to your account's requirements. Confirm category variation support before preparing.
-8. `POST /api/prepare` with JSON `{}` to create 2 inventory items, group and 2 unpublished offers. Inspect errors and offers in eBay; this endpoint is NOT idempotent for offer creation, so do not blindly retry.
-9. Only when you explicitly want a real, public listing, `POST /api/publish` with JSON `{"confirm":"PUBLISH POC-BRA14-TEST-01"}`.
+## Quick start
 
-## Important limitations
-- This is a technical spike, not a production service: tokens are kept in memory, refresh token is manually stored in `.env`, OAuth state supports one in-flight authorization, no authentication protects the local endpoints, and offers are not reconciled on retry.
-- `POST /api/prepare` creates real inventory records and unpublished offers in production. `POST /api/publish` creates a live listing with potential fees.
-- Seller account, category, item condition, shipping policies, images and listing metadata may trigger eBay validation errors.
-- This POC tests per-variation pictures only. The custom cover-photo requirement is not implemented yet; it needs a separate controlled experiment after the variation mapping works.
-- This deliberately does not implement CSV, local image uploads, MongoDB, or two-way synchronization. Those come after API compatibility is proven.
-- Never expose this Express server publicly as written.
+1. Install Node.js 20+.
+2. `cd backend && npm install && cp .env.example .env` and fill environment values. Set MongoDB Atlas URI, strong `ADMIN_API_KEY`, S3 bucket and AWS credentials (prefer IAM role), eBay OAuth variables.
+3. `npm run dev` starts REST API at port 3000 and creates MongoDB unique indexes.
+4. In another terminal: `cd frontend && npm install && npm run dev`.
+5. In the UI set the API URL and the development API key, then upload `backend/data/russia2018_listing-data.csv` with a new slug/title/description.
+6. Generate parts, then **link existing live Item IDs**. Never publish duplicates of already-live listings.
+7. For photos, select a JPEG on a sticker. UI uploads to S3 and then asks backend to upload it to eBay.
+
+## API (x-api-key required except /health)
+
+- `GET /api/collections`
+- `POST /api/collections/import` body `{slug,title,description,categoryId?,csv}` (CSV text)
+- `GET /api/collections/:id/stickers`
+- `PATCH /api/stickers/:id` body `{physicalQuantity?,ebayTargetQuantity?,price?,imageUrl?}`
+- `POST /api/collections/:id/parts` (generate/update 250-sized buckets)
+- `GET /api/collections/:id/parts`
+- `POST /api/parts/:id/verify`
+- `POST /api/parts/:id/publish` body `{confirm:"PUBLISH TEST LISTING"}` **creates LIVE listing**
+- `POST /api/parts/:id/link` body `{ebayItemId:"..."}`
+- `POST /api/images/presign` body `{filename:"RUS18-001.jpg",contentType:"image/jpeg"}`
+- `POST /api/stickers/:id/image` body `{key:"stickers/...jpg"}`
+- `POST /api/stickers/:id/upload-to-ebay`
+- `POST /api/orders/poll` **stages orders only; no inventory deductions yet**
+
+See `docs/limitations.md` before deployment. This release is an extensible foundation, not a fully tested production system.
