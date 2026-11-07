@@ -1,41 +1,6 @@
-# Dependencies
 node_modules/
-
-# Environment variables and secrets
+dist/
 .env
 .env.*
-!.env.example
-
-# Logs
-*.log
-logs/
-npm-debug.log*
-
-backups/
-# Generated listing data
-data/
-test-listing.json
-
-# Local listing configuration
-listing-defaults.json
-
-# Uploaded and downloaded images
-images/
-
-# OS files
 .DS_Store
-Thumbs.db
-
-# IDE files
-.vscode/
-.idea/
-
-# Temporary files
-tmp/
-temp/
-*.tmp
-
-# Build and coverage
-dist/
-build/
-coverage/
+*.log

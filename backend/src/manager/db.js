@@ -41,6 +41,10 @@ export async function database() {
             { unique: true, sparse: true }
         ),
 
+        db.collection('appUsers').createIndex({email:1},{unique:true}),
+        db.collection('newListingDrafts').createIndex({ownerId:1,updatedAt:-1}),
+        db.collection('ebayListingSnapshots').createIndex({ebayItemId:1},{unique:true}),
+        db.collection('salesOrders').createIndex({ebayOrderId:1},{unique:true}),
         db.collection('orders').createIndex(
             { ebayOrderId: 1 },
             { unique: true }
