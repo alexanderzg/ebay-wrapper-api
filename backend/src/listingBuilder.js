@@ -58,7 +58,7 @@ export function validateListing(listing, { forPublish = false } = {}) {
     }
 
     if (
-      variation.label !== undefined &&
+      variation.label &&
       (
         typeof variation.label !== 'string' ||
         !variation.label.trim()
@@ -108,7 +108,7 @@ export function validateListing(listing, { forPublish = false } = {}) {
 
     // Image URL is optional.
     if (
-      variation.imageUrl !== undefined &&
+      variation.imageUrl &&
       (
         typeof variation.imageUrl !== 'string' ||
         !/^https:\/\//i.test(variation.imageUrl)

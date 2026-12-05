@@ -55,9 +55,9 @@ function parseResponse(xml, callName, status) {
 
   if (!['Success', 'Warning'].includes(result.Ack)) {
     throw new EbayApiError(
-      `eBay ${callName} failed.`,
+      `eBay ${callName} failed: ${JSON.stringify(result.Errors || result.Ack).slice(0, 800)}`,
       {
-        status,
+        status: 502,
         callName,
         details: result.Errors ?? result
       }
