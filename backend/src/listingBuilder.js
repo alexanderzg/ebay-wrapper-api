@@ -20,6 +20,10 @@ export function validateListing(listing, { forPublish = false } = {}) {
     throw new Error('Listing title is required.');
   }
 
+  if (listing.title.length > 80) {
+    throw new Error('Listing title cannot exceed 80 characters.');
+  }
+
   if (
     typeof listing.description !== 'string' ||
     !listing.description.trim()
@@ -41,16 +45,8 @@ export function validateListing(listing, { forPublish = false } = {}) {
     );
   }
 
-  if (
-    forPublish &&
-    listing.variations.length !== config.listing.requiredPublishVariations
-  ) {
-    throw new Error(
-      `Publishing requires exactly ${config.listing.requiredPublishVariations} variations.`
-    );
-  }
-
   const labels = new Set();
+  const skus = new Set();
 
   for (const variation of listing.variations) {
     if (
@@ -62,8 +58,11 @@ export function validateListing(listing, { forPublish = false } = {}) {
     }
 
     if (
-      variation.label !== undefined &&
-      (typeof variation.label !== 'string' || !variation.label.trim())
+      variation.label &&
+      (
+        typeof variation.label !== 'string' ||
+        !variation.label.trim()
+      )
     ) {
       throw new Error(
         `Invalid label for variation ${variation.number}.`
@@ -78,12 +77,28 @@ export function validateListing(listing, { forPublish = false } = {}) {
 
     labels.add(value);
 
+    // Validate SKU.
+    if (
+      typeof variation.sku !== 'string' ||
+      !variation.sku.trim()
+    ) {
+      throw new Error(`Missing SKU for variation ${value}.`);
+    }
+
+    if (skus.has(variation.sku)) {
+      throw new Error(`Duplicate SKU: ${variation.sku}`);
+    }
+
+    skus.add(variation.sku);
+
+    // Validate price.
     const price = Number(variation.price);
 
     if (!Number.isFinite(price) || price <= 0) {
       throw new Error(`Invalid price for variation ${value}.`);
     }
 
+    // Quantity 0 is allowed.
     if (
       !Number.isInteger(variation.quantity) ||
       variation.quantity < 0
@@ -91,9 +106,13 @@ export function validateListing(listing, { forPublish = false } = {}) {
       throw new Error(`Invalid quantity for variation ${value}.`);
     }
 
+    // Image URL is optional.
     if (
-      typeof variation.imageUrl !== 'string' ||
-      !/^https:\/\//i.test(variation.imageUrl)
+      variation.imageUrl &&
+      (
+        typeof variation.imageUrl !== 'string' ||
+        !/^https:\/\//i.test(variation.imageUrl)
+      )
     ) {
       throw new Error(`Invalid image URL for variation ${value}.`);
     }
@@ -111,7 +130,9 @@ export function buildListingItem(listing, referenceItem) {
 
   const variationValues = listing.variations.map(variationLabel);
 
+  // Build each variation with its SKU, price and inventory.
   const variations = listing.variations.map(variation => ({
+    SKU: variation.sku,
     StartPrice: variation.price,
     Quantity: variation.quantity,
     VariationSpecifics: {
@@ -122,10 +143,13 @@ export function buildListingItem(listing, referenceItem) {
     }
   }));
 
-  const pictures = listing.variations.map(variation => ({
-    VariationSpecificValue: variationLabel(variation),
-    PictureURL: variation.imageUrl
-  }));
+  // Only include pictures for variations that have an image.
+  const pictures = listing.variations
+    .filter(variation => variation.imageUrl)
+    .map(variation => ({
+      VariationSpecificValue: variationLabel(variation),
+      PictureURL: variation.imageUrl
+    }));
 
   return {
     Title: listing.title,
