@@ -2,6 +2,7 @@ services:
   - type: web
     name: sticker-studio
     runtime: node
+    plan: free
     buildCommand: npm ci --prefix backend && npm ci --prefix frontend && npm run build --prefix frontend
     startCommand: cd backend && npm start
     healthCheckPath: /health
