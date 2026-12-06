@@ -16,36 +16,21 @@ export async function database() {
     db = client.db(process.env.MONGODB_DB || 'ebay_manager');
 
     await Promise.all([
-        db.collection('collections').createIndex(
-            { slug: 1 },
+        db.collection('appUsers').createIndex(
+            { email: 1 },
             { unique: true }
         ),
 
-        db.collection('stickers').createIndex(
-            { collectionId: 1, number: 1 },
-            { unique: true }
+        db.collection('newListingDrafts').createIndex(
+            { ownerId: 1, updatedAt: -1 }
         ),
 
-        db.collection('stickers').createIndex(
-            { sku: 1 },
-            { unique: true }
-        ),
-
-        db.collection('listings').createIndex(
-            { collectionId: 1, part: 1 },
-            { unique: true }
-        ),
-
-        db.collection('listings').createIndex(
+        db.collection('ebayListingSnapshots').createIndex(
             { ebayItemId: 1 },
-            { unique: true, sparse: true }
+            { unique: true }
         ),
 
-        db.collection('appUsers').createIndex({email:1},{unique:true}),
-        db.collection('newListingDrafts').createIndex({ownerId:1,updatedAt:-1}),
-        db.collection('ebayListingSnapshots').createIndex({ebayItemId:1},{unique:true}),
-        db.collection('salesOrders').createIndex({ebayOrderId:1},{unique:true}),
-        db.collection('orders').createIndex(
+        db.collection('salesOrders').createIndex(
             { ebayOrderId: 1 },
             { unique: true }
         )

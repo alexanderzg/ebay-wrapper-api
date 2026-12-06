@@ -1,7 +1,6 @@
 
 import { XMLParser } from 'fast-xml-parser';
 import { create } from 'xmlbuilder2';
-import crypto from 'node:crypto';
 import { config } from './config.js';
 import { getToken } from './auth.js';
 
@@ -93,8 +92,28 @@ export async function tradingCall(callName, payload, options = {}) {
     signal: AbortSignal.timeout(30000)
   });
 
-  const xml = await response.text();
+const buffer = await response.arrayBuffer();
+const raw = Buffer.from(buffer);
 
+const xml = raw.toString('latin1').split(
+    /(<VariationSpecificValue>[\s\S]*?<\/VariationSpecificValue>)/g
+).map(part => {
+    const bytes = Buffer.from(part, 'latin1');
+
+    if (part.startsWith('<VariationSpecificValue>')) {
+        try {
+            return new TextDecoder('utf-8', {
+                fatal: true
+            }).decode(bytes);
+        } catch {
+            return new TextDecoder('windows-1252').decode(bytes);
+        }
+    }
+
+    return bytes.toString('utf8');
+}).join('');
+
+// console.log('eBay response encoding:', encoding);
   if (!response.ok) {
     throw new EbayApiError(
       `eBay ${callName} returned HTTP ${response.status}.`,
@@ -133,38 +152,53 @@ export async function addFixedPriceItem(item) {
 }
 
 export async function uploadSiteHostedPicture(filename, image) {
-  if (!Buffer.isBuffer(image) || image.length === 0) {
-    throw new Error('Image must be a non-empty Buffer.');
-  }
+    if (!Buffer.isBuffer(image) || image.length === 0) {
+        throw new Error('Image must be a non-empty Buffer.');
+    }
 
-  if (!/^[a-zA-Z0-9._-]+\.jpe?g$/i.test(filename)) {
-    throw new Error('Invalid JPEG filename.');
-  }
+    const extension = filename.split('.').pop().toLowerCase();
 
-  const xml = buildXml('UploadSiteHostedPictures', {
-    PictureName: filename,
-    PictureSet: 'Standard'
-  });
+    const types = {
+        jpg: 'image/jpeg',
+        jpeg: 'image/jpeg',
+        png: 'image/png',
+        webp: 'image/webp'
+    };
 
-  const boundary = `----ebay-${crypto.randomUUID()}`;
+    const contentType = types[extension];
 
-  const body = Buffer.concat([
-    Buffer.from(
-      `--${boundary}\r\n` +
-      'Content-Disposition: form-data; name="XML Payload"\r\n' +
-      'Content-Type: text/xml\r\n\r\n' +
-      xml +
-      `\r\n--${boundary}\r\n` +
-      `Content-Disposition: form-data; name="image"; filename="${filename}"\r\n` +
-      'Content-Type: image/jpeg\r\n\r\n'
-    ),
-    image,
-    Buffer.from(`\r\n--${boundary}--\r\n`)
-  ]);
+    if (!contentType)
+        throw new Error('Unsupported image format');
 
-  return tradingCall('UploadSiteHostedPictures', null, {
-    multipart: true,
-    body,
-    contentType: `multipart/form-data; boundary=${boundary}`
-  });
+    const token = await getToken();
+
+    const form = new FormData();
+
+    form.append(
+        'image',
+        new Blob([image], { type: contentType }),
+        filename
+    );
+
+    const response = await fetch(
+        'https://apim.ebay.com/commerce/media/v1_beta/image/create_image_from_file',
+        {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${token}`
+            },
+            body: form,
+            signal: AbortSignal.timeout(30000)
+        }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok) {
+        throw new Error(
+            `eBay image upload failed: ${JSON.stringify(result)}`
+        );
+    }
+
+    return result;
 }

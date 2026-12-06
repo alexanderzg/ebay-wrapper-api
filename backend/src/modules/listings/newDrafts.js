@@ -1,9 +1,8 @@
 import { ObjectId } from 'mongodb';
 import { randomUUID } from 'node:crypto';
-import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import { database } from '../../manager/db.js';
-import { presignImage } from '../../manager/images.js';
-import { uploadSiteHostedPicture, getItem, verifyFixedPriceItem, addFixedPriceItem } from '../../ebayClient.js';
+import { readFile } from 'node:fs/promises';
+import { uploadSiteHostedPicture, verifyFixedPriceItem, addFixedPriceItem } from '../../ebayClient.js';
 import { buildListingItem } from '../../listingBuilder.js';
 const fail = (message, status = 400) => {
     throw Object.assign(new Error(message), {
@@ -15,9 +14,7 @@ const validId = id => {
         fail('Invalid draft ID');
     return new ObjectId(id);
 };
-const s3 = new S3Client({
-    region: process.env.AWS_REGION || 'us-west-2'
-});
+
 const url = s => typeof s === 'string' && /^https:\/\//i.test(s);
 const clean = input => {
     if (!input || typeof input !== 'object')
@@ -45,7 +42,7 @@ const clean = input => {
         if (v.imageUrl && !url(v.imageUrl))
             fail(`Invalid image URL on row ${i + 1}`);
         return {
-            number, sku, label: String(v.label || ''), price: Math.round(price * 100) / 100, quantity, imageUrl: String(v.imageUrl || ''), s3Key: String(v.s3Key || '')
+            number, sku, label: String(v.label || ''), price: Math.round(price * 100) / 100, quantity, imageUrl: String(v.imageUrl || '')
         };
     });
     return {
@@ -107,48 +104,75 @@ export async function deleteNewDraft(id, user) {
         ok: true
     };
 }
-export async function uploadDraftImage(id, { key, sku, cover = false }, user) {
+export async function uploadDraftImage(id, { image, sku, cover = false }, user) {
+    
     const draft = await getNewDraft(id, user);
+
     if (draft.status !== 'draft')
         fail('Draft is published');
-    if (!/^stickers\/[\w.-]+\.jpe?g$/i.test(key || ''))
-        fail('Invalid image key');
+
     if (!cover && !draft.variations.some(v => v.sku === sku))
         fail('Unknown SKU');
-    const file = await s3.send(new GetObjectCommand({
-        Bucket: process.env.S3_BUCKET, Key: key
-    }));
-    const bytes = Buffer.from(await file.Body.transformToByteArray());
+
+    if (typeof image !== 'string' || !image)
+        fail('Image required');
+
+    const bytes = Buffer.from(image, 'base64');
+
     if (bytes.length > 12 * 1024 * 1024)
         fail('Image exceeds 12MB');
-    const result = await uploadSiteHostedPicture(`${randomUUID()}.jpg`, bytes);
-    const imageUrl = result.SiteHostedPictureDetails?.FullURL;
+
+    const jpeg = bytes[0] === 0xff &&
+                bytes[1] === 0xd8 &&
+                bytes[2] === 0xff;
+
+    const png = bytes.subarray(0, 8).toString('hex') ===
+                '89504e470d0a1a0a';
+
+    const webp = bytes.toString('ascii', 0, 4) === 'RIFF' &&
+                bytes.toString('ascii', 8, 12) === 'WEBP';
+
+    if (!jpeg && !png && !webp)
+        fail('Invalid or unsupported image format');
+
+    const extension = jpeg ? 'jpg' : png ? 'png' : 'webp';
+
+    const result = await uploadSiteHostedPicture(
+        `${randomUUID()}.${extension}`, bytes
+    );
+
+    const imageUrl = result.imageUrl;
+
     if (!imageUrl)
         fail('eBay returned no image URL');
+
     const db = await database();
+
     if (cover) {
-        await db.collection('newListingDrafts').updateOne({
-            _id: draft._id
-        }, {
-            $set: {
-                coverImageUrl: imageUrl, coverS3Key: key, updatedAt: new Date()
+        await db.collection('newListingDrafts').updateOne(
+            { _id: draft._id },
+            {
+                $set: {
+                    coverImageUrl: imageUrl,
+                    updatedAt: new Date()
+                }
             }
-        });
-    }
-    else {
-        await db.collection('newListingDrafts').updateOne({
-            _id: draft._id, 'variations.sku': sku
-        }, {
-            $set: {
-                'variations.$.imageUrl': imageUrl, 'variations.$.s3Key': key, updatedAt: new Date()
+        );
+    } else {
+        await db.collection('newListingDrafts').updateOne(
+            { _id: draft._id, 'variations.sku': sku },
+            {
+                $set: {
+                    'variations.$.imageUrl': imageUrl,
+                    updatedAt: new Date()
+                }
             }
-        });
+        );
     }
-    return {
-        imageUrl, key
-    };
+
+    return { imageUrl };
 }
-export async function publishNewDraft(id, { confirm, referenceItemId } = {}, user, verifyOnly = false) {
+export async function publishNewDraft(id, { confirm } = {}, user, verifyOnly = false) {
     if (user.role !== 'admin')
         fail('Admin only', 403);
     if (confirm !== 'PUBLISH NEW LISTING' && !verifyOnly)
@@ -156,12 +180,12 @@ export async function publishNewDraft(id, { confirm, referenceItemId } = {}, use
     const draft = await getNewDraft(id, user);
     if (draft.status !== 'draft')
         fail('Already published');
-    const refId = String(referenceItemId || process.env.EBAY_REFERENCE_ITEM_ID || '');
-    if (!/^\d+$/.test(refId))
-        fail('Set a reference eBay item ID');
-    const ref = (await getItem(refId)).Item;
-    if (!ref)
-        fail('Reference listing unavailable');
+    const ref = JSON.parse(
+        await readFile(
+            new URL('../../../listing-defaults.json', import.meta.url),
+            'utf8'
+        )
+    );
     const item = buildListingItem(draft, ref);
     if (draft.coverImageUrl)
         item.PictureDetails = {
@@ -177,15 +201,10 @@ export async function publishNewDraft(id, { confirm, referenceItemId } = {}, use
     const ebayItemId = String(result.ItemID || '');
     if (!ebayItemId)
         fail('eBay did not return item ID');
-    await (await database()).collection('newListingDrafts').updateOne({
+    await (await database()).collection('newListingDrafts').deleteOne({
         _id: draft._id
-    }, {
-        $set: {
-            status: 'published', ebayItemId, publishedAt: new Date()
-        }
     });
     return {
         ebayItemId, ack: result.Ack
     };
 }
-export { presignImage };

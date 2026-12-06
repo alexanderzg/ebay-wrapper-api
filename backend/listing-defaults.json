@@ -1,0 +1,58 @@
+{
+  "ConditionID": "4000",
+  "ConditionDescriptors": {
+    "ConditionDescriptor": {
+      "Name": "40001",
+      "Value": "400010"
+    }
+  },
+  "Country": "US",
+  "DispatchTimeMax": "3",
+  "Location": "Rancho Santa Margarita, California",
+  "PostalCode": "92688",
+  "Site": "US",
+  "ShippingDetails": {
+    "ApplyShippingDiscount": "false",
+    "CalculatedShippingRate": {
+      "WeightMajor": {
+        "#text": "0",
+        "@_measurementSystem": "English",
+        "@_unit": "lbs"
+      },
+      "WeightMinor": {
+        "#text": "8",
+        "@_measurementSystem": "English",
+        "@_unit": "oz"
+      }
+    },
+    "SalesTax": {
+      "SalesTaxPercent": "0.0",
+      "ShippingIncludedInTax": "false"
+    },
+    "ShippingServiceOptions": {
+      "ShippingService": "USPSParcel",
+      "ShippingServiceCost": {
+        "#text": "1.99",
+        "@_currencyID": "USD"
+      },
+      "ShippingServiceAdditionalCost": {
+        "#text": "0.25",
+        "@_currencyID": "USD"
+      },
+      "ShippingServicePriority": "1",
+      "ExpeditedService": "false",
+      "ShippingTimeMin": "2",
+      "ShippingTimeMax": "5"
+    },
+    "ShippingType": "Flat",
+    "ThirdPartyCheckout": "false",
+    "ShippingDiscountProfileID": "0",
+    "InternationalShippingDiscountProfileID": "0",
+    "SellerExcludeShipToLocationsPreference": "true"
+  },
+  "ReturnPolicy": {
+    "ReturnsAcceptedOption": "ReturnsNotAccepted",
+    "ReturnsAccepted": "No returns accepted",
+    "InternationalReturnsAcceptedOption": "ReturnsNotAccepted"
+  }
+}

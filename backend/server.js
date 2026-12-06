@@ -9,14 +9,13 @@ import { listNewDrafts, createNewDraft, getNewDraft, updateNewDraft, deleteNewDr
 import { refreshSales, getSales } from './src/modules/sales.js';
 import { endListing } from './src/modules/listings/end.js';
 import { loadListingMedia } from './src/modules/listings/media.js';
-import { presignImage } from './src/manager/images.js';
 import { reviseDetails } from './src/modules/listings/details.js';
 import { rates } from './src/modules/rates.js';
 import { fileURLToPath } from 'node:url';
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({
-    limit: '4mb'
+    limit: '17mb'
 }));
 app.use(cors({
     origin: process.env.FRONTEND_ORIGIN || 'http://localhost:5173'
@@ -77,7 +76,6 @@ app.get('/api/ebay/listings/:id/review', adminOnly, route(req => reviewDraft(req
 app.patch('/api/ebay/listings/:id', adminOnly, route(req => reviseDetails(req.params.id, req.body)));
 app.post('/api/ebay/listings/:id/end', adminOnly, route(req => endListing(req.params.id, req.body)));
 app.post('/api/ebay/listings/:id/publish', adminOnly, route(req => publishDraft(req.params.id, req.body)));
-app.post('/api/images/presign', adminOnly, route(req => presignImage(req.body)));
 app.get('/api/rates', route(() => rates()));
 app.use('/api', (_req, res) => res.status(404).json({
     error: 'Unknown endpoint'

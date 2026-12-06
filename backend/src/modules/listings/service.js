@@ -49,13 +49,16 @@ function snapshot(item, section, at) {
             name: text(s.Name), values: many(s.Value).map(text)
         }))
     }));
-    const imageUrls = many(item.PictureDetails?.PictureURL).map(text).filter(Boolean);
+    const imageUrls = [...new Set([
+        ...many(item.PictureDetails?.PictureURL).map(text),
+        text(item.PictureDetails?.GalleryURL)
+    ].filter(Boolean))];
     const variationPictures = many(item.Variations?.Pictures?.VariationSpecificPictureSet).map(p => ({
         value: text(p.VariationSpecificValue), url: text(many(p.PictureURL)[0])
     }));
     for (const v of variations) {
         const value = v.specifics.find(s => s.name === 'Number')?.values?.[0];
-        v.imageUrl = variationPictures.find(p => p.value === value)?.url || imageUrls[0] || '';
+        v.imageUrl = variationPictures.find(p => p.value === value)?.url || '';
     }
     return {
         imageUrl: imageUrls[0] || variationPictures[0]?.url || '',
@@ -98,6 +101,32 @@ export async function refreshListings() {
                 const existing = byId.get(record.ebayItemId);
                 if (!existing || section === 'ActiveList')
                     byId.set(record.ebayItemId, record);
+            }
+        }
+        for (const record of byId.values()) {
+            const existing = await db
+                .collection('ebayListingSnapshots')
+                .findOne({ ebayItemId: record.ebayItemId });
+
+            if (!existing) continue;
+
+            if (!record.imageUrl) {
+                record.imageUrl = existing.imageUrl || '';
+            }
+
+            if (!record.imageUrls.length) {
+                record.imageUrls = existing.imageUrls || [];
+            }
+
+            for (const variation of record.variations) {
+                if (!variation.imageUrl) {
+                    const previous = existing.variations?.find(v =>
+                        JSON.stringify(v.specifics) ===
+                        JSON.stringify(variation.specifics)
+                    );
+
+                    variation.imageUrl = previous?.imageUrl || '';
+                }
             }
         }
         if (byId.size) {

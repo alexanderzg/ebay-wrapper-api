@@ -7,7 +7,7 @@ const money = n => '$' + Number(n || 0).toLocaleString('en-US', {
 });
 const date = x => x ? new Date(x).toLocaleString() : '—';
 const empty = () => ({
-    title: '', description: '<p>Describe your item.</p>', categoryId: '261328', coverImageUrl: '', variations: [{
+    title: '', description: '', categoryId: '261328', coverImageUrl: '', variations: [{
             number: '', sku: '', label: '', price: 1.99, quantity: 1, imageUrl: ''
         }]
 });
@@ -413,13 +413,52 @@ function Listings({ api, act, admin, busy }) {
         const timer = setInterval(tick, 30000);
         return () => clearInterval(timer);
     }, [load]);
+    // const open = x => act(async () => {
+    //     const r = await api(`/api/ebay/listings/${x.ebayItemId}/draft`);
+    //     setEditor(r);
+    //     setSelected(x.ebayItemId);
+    //     setReview(null);
+    //     setChecked({});
+    //     setDetailSearch('');
+    // });
     const open = x => act(async () => {
         const r = await api(`/api/ebay/listings/${x.ebayItemId}/draft`);
+
         setEditor(r);
         setSelected(x.ebayItemId);
         setReview(null);
         setChecked({});
         setDetailSearch('');
+
+        const mediaExpired =
+            !r.snapshot.mediaFetchedAt ||
+            Date.now() - new Date(r.snapshot.mediaFetchedAt).getTime()
+                > 7 * 24 * 60 * 60 * 1000;
+
+        if (admin && mediaExpired) {
+            try {
+                const media = await api(
+                    `/api/ebay/listings/${x.ebayItemId}/media`, 'POST', {}
+                );
+
+                setEditor(current => {
+                    if (current?.snapshot.ebayItemId !== x.ebayItemId) {
+                        return current;
+                    }
+
+                    return {
+                        ...current,
+                        snapshot: {
+                            ...current.snapshot,
+                            imageUrl: media.imageUrl,
+                            variations: media.variations
+                        }
+                    };
+                });
+            } catch (error) {
+                console.error('Media loading failed:', error);
+            }
+        }
     });
     const changes = editor?.draft?.changes || [];
     const update = (sku, field, value) => setEditor(p => {
@@ -448,9 +487,34 @@ function Listings({ api, act, admin, busy }) {
         setReview(null);
     }, 'Draft saved. No eBay changes made.');
     const preview = () => act(async () => {
-        setReview(await api(`/api/ebay/listings/${selected}/review`));
+        const clean = changes.map(c => ({
+            sku: c.sku,
+            ...(c.price !== undefined && c.price !== ''
+                ? { price: Number(c.price) }
+                : {}),
+            ...(c.quantity !== undefined && c.quantity !== ''
+                ? { quantity: Number(c.quantity) }
+                : {})
+        })).filter(c =>
+            c.price !== undefined || c.quantity !== undefined
+        );
+
+        // Save draft to MongoDB.
+        const saved = await api(
+            `/api/ebay/listings/${selected}/draft`,
+            'PUT',
+            { changes: clean }
+        );
+
+        setEditor(saved);
+
+        // Retrieve changes for review.
+        setReview(await api(
+            `/api/ebay/listings/${selected}/review`
+        ));
+
         setChecked({});
-    }, 'Compared against current eBay listing.');
+    }, 'Draft saved and ready for review.');
     const publish = () => act(async () => {
         const selectedChanges = (review?.changes || []).map(c => ({
             sku: c.sku, fields: ['price', 'quantity'].filter(f => checked[c.sku + ':' + f])
@@ -623,11 +687,11 @@ function Listings({ api, act, admin, busy }) {
                         <div className="variation-list">
                             {variations.map(v => {
             const c = changes.find(x => x.sku === v.sku) || {};
-            return <div className="variation-row" key={v.sku}>
+            return <div className="variation-row" key={JSON.stringify(v.specifics)}>
                                 <Photo src={v.imageUrl || editor.snapshot.imageUrl} title={v.sku}/>
                                 <div className="variation-name">
                                     <b>
-                                        {v.specifics?.find(s => s.name === 'Number')?.values?.join(', ') || v.sku}
+                                        {v.specifics?.find(s => ['number', 'numbers'].includes(s.name.toLowerCase()))?.values?.join(', ') || v.sku}
                                     </b>
                                     <small>
                                         {v.sku}
@@ -675,7 +739,13 @@ function Listings({ api, act, admin, busy }) {
                                     </b>
                                 </span>
                             </label>))}
-                            <Button variant="primary" disabled={busy} onClick={publish}>Publish selected changes</Button>
+                            <Button
+                                variant="primary"
+                                disabled={busy || !Object.values(checked).some(Boolean)}
+                                onClick={publish}
+                            >
+                                Publish selected changes
+                            </Button>
                         </div>}
                     </div>
                 </div>
@@ -683,7 +753,7 @@ function Listings({ api, act, admin, busy }) {
         </>;
 }
 function Drafts({ api, act, admin, busy }) {
-    const [items, setItems] = useState([]), [editing, setEditing] = useState(null), [form, setForm] = useState(empty()), [reference, setReference] = useState(''), [csv, setCsv] = useState('');
+    const [items, setItems] = useState([]), [editing, setEditing] = useState(null), [form, setForm] = useState(empty()), [csv, setCsv] = useState('');
     const load = useCallback(() => api('/api/new-drafts').then(setItems), [api]);
     useEffect(() => {
         const tick = () => load().catch(console.error);
@@ -717,33 +787,45 @@ function Drafts({ api, act, admin, busy }) {
             ...v, [k]: value
         } : v)
     }));
+
     const upload = async (file, sku, cover = false) => act(async () => {
         if (editing === 'new')
             throw Error('Save the draft before uploading photos');
-        if (!/\.jpe?g$/i.test(file.name))
-            throw Error('Use a JPEG image');
-        const { key, uploadUrl } = await api('/api/images/presign', 'POST', {
-            filename: file.name, contentType: 'image/jpeg'
+
+        if (!/\.(jpe?g|png|webp)$/i.test(file.name))
+            throw Error('Use a JPEG, PNG or WebP image');
+
+        if (file.size > 12 * 1024 * 1024)
+            throw Error('Image exceeds 12MB');
+
+        const image = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+
+            reader.onload = () => resolve(reader.result.split(',')[1]);
+            reader.onerror = reject;
+            reader.readAsDataURL(file);
         });
-        const r = await fetch(uploadUrl, {
-            method: 'PUT', headers: {
-                'Content-Type': 'image/jpeg'
-            }, body: file
-        });
-        if (!r.ok)
-            throw Error('S3 upload failed');
-        const result = await api(`/api/new-drafts/${editing}/image`, 'POST', {
-            key, sku, cover
-        });
+
+        const result = await api(
+            `/api/new-drafts/${editing}/image`,
+            'POST',
+            { image, sku, cover }
+        );
+
         setForm(p => cover ? {
-            ...p, coverImageUrl: result.imageUrl
+            ...p,
+            coverImageUrl: result.imageUrl
         } : {
-            ...p, variations: p.variations.map(v => v.sku === sku ? {
-                ...v, imageUrl: result.imageUrl
+            ...p,
+            variations: p.variations.map(v => v.sku === sku ? {
+                ...v,
+                imageUrl: result.imageUrl
             } : v)
         });
+
         await load();
-    }, 'Image uploaded to S3 and eBay.');
+    }, 'Image uploaded to eBay.');
+
     const parseCsv = async (file) => {
         const text = await file.text();
         const lines = text.trim().split(/\r?\n/).map(l => l.split(',').map(x => x.trim().replace(/^"|"$/g, '')));
@@ -761,7 +843,7 @@ function Drafts({ api, act, admin, busy }) {
         if (!verifyOnly && !confirm('Publish this NEW listing LIVE on eBay?'))
             return;
         const r = await api(`/api/new-drafts/${editing}/${verifyOnly ? 'verify' : 'publish'}`, 'POST', {
-            referenceItemId: reference || undefined, confirm: verifyOnly ? '' : 'PUBLISH NEW LISTING'
+            confirm: verifyOnly ? '' : 'PUBLISH NEW LISTING'
         });
         if (!verifyOnly) {
             setEditing(null);
@@ -827,11 +909,8 @@ function Drafts({ api, act, admin, busy }) {
         ...p, categoryId: e.target.value
     }))}/>
                             </label>
-                            <label>Reference eBay Item ID (optional)
-                                <input value={reference} onChange={e => setReference(e.target.value)} placeholder="Uses configured reference"/>
-                            </label>
                             <label className="span-2">Description
-                                <textarea rows="5" value={form.description || ''} onChange={e => setForm(p => ({
+                                <textarea placeholder="Add a description" rows="5" value={form.description || ''} onChange={e => setForm(p => ({
         ...p, description: e.target.value
     }))}/>
                             </label>
@@ -846,9 +925,9 @@ function Drafts({ api, act, admin, busy }) {
                             <Photo src={form.coverImageUrl} title="Cover photo"/>
                             <div>
                                 <b>Cover image</b>
-                                <p>JPEG · Save draft before uploading</p>
+                                <p>JPEG, PNG or WebP · Save draft before uploading</p>
                                 <label className="btn secondary upload-btn">Upload cover
-                                    <input type="file" accept="image/jpeg" disabled={editing === 'new' || form.status === 'published' || busy} onChange={e => e.target.files?.[0] && upload(e.target.files[0], null, true)}/>
+                                    <input type="file" accept="image/jpeg,image/png,image/webp" disabled={editing === 'new' || form.status === 'published' || busy} onChange={e => e.target.files?.[0] && upload(e.target.files[0], null, true)}/>
                                 </label>
                             </div>
                         </div>
@@ -878,7 +957,7 @@ function Drafts({ api, act, admin, busy }) {
                                 <div className="new-var-photo">
                                     <Photo src={v.imageUrl} title={v.label}/>
                                     <label className="photo-upload" title="Upload to eBay">＋
-                                        <input type="file" accept="image/jpeg" disabled={editing === 'new' || form.status === 'published' || busy || !v.sku} onChange={e => e.target.files?.[0] && upload(e.target.files[0], v.sku)}/>
+                                        <input type="file" accept="image/jpeg,image/png,image/webp" disabled={editing === 'new' || form.status === 'published' || busy || !v.sku} onChange={e => e.target.files?.[0] && upload(e.target.files[0], v.sku)}/>
                                     </label>
                                 </div>
                                 <div className="new-var-fields">
@@ -960,6 +1039,22 @@ function Sales({ api, act, admin, busy }) {
                 <Stat label="Orders" value={data.stats?.orders || 0} icon="◈" sub="Synced orders"/>
                 <Stat label="Average order" value={money(data.stats?.orders ? data.stats.revenue / data.stats.orders : 0)} icon="◇" sub="Revenue per order"/>
             </div>
+            {rates && (
+                <div className="stats three">
+                    <Stat
+                        label="Revenue in Euros"
+                        value={`€${(Number(data.stats?.revenue || 0) * rates.rates.EUR).toFixed(2)}`}
+                        icon="€"
+                        sub={`Exchange rate: ${rates.date}`}
+                    />
+                    <Stat
+                        label="Revenue in Peruvian Soles"
+                        value={`S/ ${(Number(data.stats?.revenue || 0) * rates.rates.PEN).toFixed(2)}`}
+                        icon="S/"
+                        sub={`Exchange rate: ${rates.date}`}
+                    />
+                </div>
+            )}
             <div className="panel">
                 <div className="panel-head">
                     <div>
@@ -1025,12 +1120,6 @@ function Sales({ api, act, admin, busy }) {
                 <Button disabled={page <= 1} onClick={() => setPage(p => p - 1)}>Previous</Button>
                 <Button disabled={page * 50 >= data.total} onClick={() => setPage(p => p + 1)}>Next</Button>
             </div>
-            {rates && <p>USD revenue converted using Frankfurter (
-                {rates.date}): EUR 
-                {(Number(data.stats?.revenue || 0) * rates.rates.EUR).toFixed(2)} · GBP 
-                {(Number(data.stats?.revenue || 0) * rates.rates.GBP).toFixed(2)}
-            </p>}
-            <p className="disclaimer">Revenue is gross order total, not profit. eBay API history is limited; fees and cost of goods are not estimated without reliable data.</p>
         </>;
 }
 function Users({ api, act, busy }) {
